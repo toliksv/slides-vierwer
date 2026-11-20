@@ -3,10 +3,13 @@ using SlidesViewer.FilmAnalyzer.Dtos.Adjustments;
 namespace SlidesViewer.FilmAnalyzer.Optimization.Chains;
 
 /// <summary>
-/// Корректировка экспозиции при клиппинге светов / теней.
+/// Корректировка экспозиции методом деления пополам.
+/// Останавливается, когда (Max - Min) < 0.04.
 /// </summary>
 public class ExposureGuardHandler : OptimizationHandlerBase
 {
+    private const double ConvergenceThreshold = 0.04;
+
     public override int Order => 2;
 
     protected override void Process(OptimizationContext context)
@@ -15,20 +18,27 @@ public class ExposureGuardHandler : OptimizationHandlerBase
         var adj = context.Adjustments.Exposure;
         double maxClipHi = Math.Max(m.ClipHiR, Math.Max(m.ClipHiG, m.ClipHiB));
 
-        if (maxClipHi > 0.005)
+        // Бисекция: если есть пересвет — снижаем экспозицию
+        if (maxClipHi > 0.002)
         {
-            adj.Exposure = Math.Round(adj.Exposure - 0.10, 2);
-            context.RecordChange("Exposure", $"-0.10 EV (clipHi={maxClipHi:P1})");
+            context.ExposureRange.Max = context.ExposureRange.Mid;
+        }
+        else
+        {
+            context.ExposureRange.Min = context.ExposureRange.Mid;
         }
 
-        if (!context.ShadowAdjusted)
+        double newExposure = context.ExposureRange.Mid;
+        adj.Exposure = newExposure;
+
+        // Остановка, если интервал достаточно мал
+        if (context.ExposureRange.Span < ConvergenceThreshold)
         {
-            double maxClipLo = Math.Max(m.ClipLoR, Math.Max(m.ClipLoG, m.ClipLoB));
-            if (maxClipLo > 0.05)
-            {
-                adj.Exposure = Math.Round(adj.Exposure + 0.10, 2);
-                context.RecordChange("Exposure", $"+0.10 EV (clipLo={maxClipLo:P1})");
-            }
+            context.RecordChange("Exposure", $"converged={newExposure:F2} EV (span={context.ExposureRange.Span:F3})");
+        }
+        else
+        {
+            context.RecordChange("Exposure", $"bisect={newExposure:F2} EV (clipHi={maxClipHi:P1})");
         }
     }
 }

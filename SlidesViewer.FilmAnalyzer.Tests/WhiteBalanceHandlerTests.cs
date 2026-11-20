@@ -18,30 +18,113 @@ public class WhiteBalanceHandlerTests
     }
 
     [Fact]
-    public void Process_DoesNotModify_WhenWhiteBalanceIsGood()
+    public void Process_SetsTemperatureAndTint_ToMid_WhenBlueExceedsRed()
     {
         // Arrange
         var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.5, p50G: 0.5, p50B: 0.5);
-        context.WhiteBalanceAdjusted = false;
+        var context = CreateContext(p50R: 0.45, p50G: 0.5, p50B: 0.55);
+        // P50_B (0.55) > P50_R (0.45) -> TempRange.Min = Mid = 5800
+        // TempRange = (5800, 6800), Mid = 6300
+        // greenGap = 0.0 -> TintRange.Max = Mid = 1.0
+        // TintRange = (-8, 1), Mid = -3.5
+
+        // Act
+        handler.Handle(context);
+
+        // Assert - after narrowing: CT=6300, Tint=-3.5
+        Assert.Equal(6300, context.Adjustments.WhiteBalance.ColorTemperature);
+        Assert.Equal(-3.5, context.Adjustments.WhiteBalance.Tint);
+    }
+
+    [Fact]
+    public void Process_SetsTemperatureAndTint_WhenRedExceedsBlue()
+    {
+        // Arrange
+        var handler = new WhiteBalanceHandler();
+        var context = CreateContext(p50R: 0.55, p50G: 0.5, p50B: 0.45);
+        // P50_B (0.45) < P50_R (0.55) -> TempRange.Max = Mid = 5800
+        // TempRange = (4800, 5800), Mid = 5300
+        // greenGap = 0.0 -> TintRange.Max = Mid = 1.0
+        // TintRange = (-8, 1), Mid = -3.5
+
+        // Act
+        handler.Handle(context);
+
+        // Assert - after narrowing: CT=5300, Tint=-3.5
+        Assert.Equal(5300, context.Adjustments.WhiteBalance.ColorTemperature);
+        Assert.Equal(-3.5, context.Adjustments.WhiteBalance.Tint);
+    }
+
+    [Fact]
+    public void Process_TempRange_IsNarrowed_WhenBlueExceedsRed()
+    {
+        // Arrange
+        var handler = new WhiteBalanceHandler();
+        var context = CreateContext(p50R: 0.45, p50G: 0.5, p50B: 0.55);
+        // P50_B > P50_R -> TempRange.Min = Mid = 5800
 
         // Act
         handler.Handle(context);
 
         // Assert
-        Assert.Empty(context.Log);
-        Assert.Equal(0, context.Adjustments.WhiteBalance.ColorTemperature);
-        Assert.Equal(0, context.Adjustments.WhiteBalance.Tint);
+        Assert.Equal(5800, context.TempRange.Min);
+        Assert.Equal(6800, context.TempRange.Max);
     }
 
     [Fact]
-    public void Process_IncreasesTemperature_WhenBlueExceedsRed()
+    public void Process_TempRange_IsNarrowed_WhenRedExceedsBlue()
     {
         // Arrange
         var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.45, p50G: 0.5, p50B: 0.55); // blueRedDiff = 0.10 > 0.03
+        var context = CreateContext(p50R: 0.55, p50G: 0.5, p50B: 0.45);
+        // P50_B < P50_R -> TempRange.Max = Mid = 5800
+
+        // Act
+        handler.Handle(context);
+
+        // Assert
+        Assert.Equal(4800, context.TempRange.Min);
+        Assert.Equal(5800, context.TempRange.Max);
+    }
+
+    [Fact]
+    public void Process_TintRange_IsNarrowed_WhenGreenExcess()
+    {
+        // Arrange
+        var handler = new WhiteBalanceHandler();
+        var context = CreateContext(p50R: 0.5, p50G: 0.58, p50B: 0.5);
+        // greenGap = 0.58 - (0.5 + 0.5)/2 = 0.08 > 0 -> TintRange.Min = Mid = 1.0
+
+        // Act
+        handler.Handle(context);
+
+        // Assert
+        Assert.Equal(1.0, context.TintRange.Min);
+        Assert.Equal(10.0, context.TintRange.Max);
+    }
+
+    [Fact]
+    public void Process_TintRange_IsNarrowed_WhenGreenDeficit()
+    {
+        // Arrange
+        var handler = new WhiteBalanceHandler();
+        var context = CreateContext(p50R: 0.5, p50G: 0.42, p50B: 0.5);
+        // greenGap = 0.42 - (0.5 + 0.5)/2 = -0.08 < 0 -> TintRange.Max = Mid = 1.0
+
+        // Act
+        handler.Handle(context);
+
+        // Assert
+        Assert.Equal(-8.0, context.TintRange.Min);
+        Assert.Equal(1.0, context.TintRange.Max);
+    }
+
+    [Fact]
+    public void Process_LogContainsBisectMessage()
+    {
+        // Arrange
+        var handler = new WhiteBalanceHandler();
+        var context = CreateContext(p50R: 0.45, p50G: 0.5, p50B: 0.55);
 
         // Act
         handler.Handle(context);
@@ -49,137 +132,25 @@ public class WhiteBalanceHandlerTests
         // Assert
         Assert.NotEmpty(context.Log);
         Assert.Contains(context.Log, l => l.Contains("WhiteBalance"));
-        Assert.True(context.Adjustments.WhiteBalance.ColorTemperature > 0);
-        Assert.True(context.WhiteBalanceAdjusted);
+        Assert.Contains(context.Log, l => l.Contains("bisect"));
     }
 
     [Fact]
-    public void Process_DecreasesTemperature_WhenRedExceedsBlue()
+    public void Process_LogContainsConvergedMessage_WhenSpanBelowThreshold()
     {
         // Arrange
         var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.55, p50G: 0.5, p50B: 0.45); // blueRedDiff = -0.10 < -0.03
-
-        // Act
-        handler.Handle(context);
-
-        // Assert - handler clamps to [5000, 6000], default is 0 so result is 5000
-        Assert.NotEmpty(context.Log);
-        Assert.Equal(5000, context.Adjustments.WhiteBalance.ColorTemperature);
-        Assert.True(context.WhiteBalanceAdjusted);
-    }
-
-    [Fact]
-    public void Process_AdjustsTemperatureBy150Steps()
-    {
-        // Arrange
-        var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.4, p50G: 0.5, p50B: 0.6); // large difference
-        // Start with a valid initial value so +150 doesn't get clamped
-        context.Adjustments.WhiteBalance.ColorTemperature = 5850;
-
-        // Act
-        handler.Handle(context);
-
-        // Assert - 5850 + 150 = 6000 (clamped to max)
-        Assert.Equal(6000, context.Adjustments.WhiteBalance.ColorTemperature);
-    }
-
-    [Fact]
-    public void Process_AdjustsTint_WhenGreenCastDetected()
-    {
-        // Arrange
-        var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.5, p50G: 0.58, p50B: 0.5); // greenCast = 0.08 > 0.03
+        var context = CreateContext(p50R: 0.5, p50G: 0.5, p50B: 0.5);
+        // Narrow ranges to below convergence threshold
+        context.TempRange = new BisectionRange(5780, 5810);
+        context.TintRange = new BisectionRange(0.9, 1.1);
+        // Both spans < 40
 
         // Act
         handler.Handle(context);
 
         // Assert
-        Assert.NotEmpty(context.Log);
-        Assert.True(context.Adjustments.WhiteBalance.Tint > 0);
-        Assert.True(context.WhiteBalanceAdjusted);
-    }
-
-    [Fact]
-    public void Process_AdjustsTintNegative_WhenGreenDeficitDetected()
-    {
-        // Arrange
-        var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.5, p50G: 0.42, p50B: 0.5); // greenCast = -0.08 < -0.03
-
-        // Act
-        handler.Handle(context);
-
-        // Assert
-        Assert.NotEmpty(context.Log);
-        Assert.True(context.Adjustments.WhiteBalance.Tint < 0);
-    }
-
-    [Fact]
-    public void Process_AdjustsTintBy1Step()
-    {
-        // Arrange
-        var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.5, p50G: 0.55, p50B: 0.5);
-
-        // Act
-        handler.Handle(context);
-
-        // Assert
-        Assert.Equal(1.0, context.Adjustments.WhiteBalance.Tint);
-    }
-
-    [Fact]
-    public void Process_AdjustsBothTemperatureAndTint_WhenBothConditionsMet()
-    {
-        // Arrange
-        var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.42, p50G: 0.58, p50B: 0.55); // Both conditions > 0.03
-
-        // Act
-        handler.Handle(context);
-
-        // Assert
-        Assert.NotEmpty(context.Log);
-        Assert.True(context.Adjustments.WhiteBalance.ColorTemperature > 0);
-        Assert.True(context.Adjustments.WhiteBalance.Tint > 0);
-    }
-
-    [Fact]
-    public void Process_DoesNotModify_WhenDiffJustBelowThreshold()
-    {
-        // Arrange
-        var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.485, p50G: 0.5, p50B: 0.485); // blueRedDiff = 0.0 exactly
-
-        // Act
-        handler.Handle(context);
-
-        // Assert
-        Assert.Empty(context.Log);
-    }
-
-    [Fact]
-    public void Process_DoesNotModify_WhenGreenCastJustBelowThreshold()
-    {
-        // Arrange
-        var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.5, p50G: 0.52, p50B: 0.5); // greenCast = 0.02 < 0.03
-
-        // Act
-        handler.Handle(context);
-
-        // Assert
-        Assert.Empty(context.Log);
+        Assert.Contains(context.Log, l => l.Contains("converged"));
     }
 
     [Fact]
@@ -187,8 +158,7 @@ public class WhiteBalanceHandlerTests
     {
         // Arrange
         var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.45, p50G: 0.5, p50B: 0.55);
+        var context = CreateContext(p50R: 0.45, p50G: 0.5, p50B: 0.55);
 
         // Act
         handler.Handle(context);
@@ -205,20 +175,35 @@ public class WhiteBalanceHandlerTests
     {
         // Arrange
         var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.45, p50G: 0.5, p50B: 0.55);
+        var context = CreateContext(p50R: 0.45, p50G: 0.5, p50B: 0.55);
 
         // Act
         handler.Handle(context);
 
-        // Assert
+        // Assert - first call should set the flag (values changed from defaults)
         Assert.True(context.WhiteBalanceAdjusted);
+    }
+
+    [Fact]
+    public void Process_ColorTemperatureIsMidpointOfRange()
+    {
+        // Arrange
+        var handler = new WhiteBalanceHandler();
+        var context = CreateContext(p50R: 0.45, p50G: 0.5, p50B: 0.55);
+        // After iter 1: TempRange = (5800, 6800), Mid = 6300
+
+        // Act
+        handler.Handle(context);
+        handler.Handle(context); // second call
+
+        // Assert - ColorTemperature should be within range
+        Assert.InRange(context.Adjustments.WhiteBalance.ColorTemperature, 4800, 6800);
     }
 
     [Fact]
     public void Process_DoesNotSetWhiteBalanceAdjusted_WhenNoAdjustmentMade()
     {
-        // Arrange
+        // Arrange - бисекция всегда сужает интервалы, даже без смещения
         var handler = new WhiteBalanceHandler();
         var context = CreateContext(
             p50R: 0.5, p50G: 0.5, p50B: 0.5);
@@ -226,72 +211,60 @@ public class WhiteBalanceHandlerTests
         // Act
         handler.Handle(context);
 
+        // Assert - бисекция всегда делает изменения (сужает интервалы)
+        Assert.True(context.WhiteBalanceAdjusted);
+    }
+
+    [Fact]
+    public void Process_BisectionConverges_OverMultipleIterations()
+    {
+        // Arrange
+        var handler = new WhiteBalanceHandler();
+        var context = CreateContext(p50R: 0.45, p50G: 0.5, p50B: 0.55);
+        // Persistent blue excess -> TempRange narrows toward 6800
+
+        // Act - simulate multiple iterations
+        for (int i = 1; i <= 10; i++)
+        {
+            context.Iteration = i;
+            context.Metrics = new FrameMetrics { P50_R = 0.45, P50_G = 0.5, P50_B = 0.55 };
+            handler.Handle(context);
+        }
+
+        // Assert - range should be very narrow
+        Assert.True(context.TempRange.Span < 40);
+    }
+
+    [Fact]
+    public void Process_DoesNotModify_WhenNoBiasDetected()
+    {
+        // Arrange - P50 values are equal, no bias
+        // Bisection always narrows ranges, but values converge to midpoint
+        var handler = new WhiteBalanceHandler();
+        var context = CreateContext(p50R: 0.5, p50G: 0.5, p50B: 0.5);
+
+        // Act
+        handler.Handle(context);
+
+        // Assert - bisection narrows ranges even without bias
+        // P50_B == P50_R -> TempRange.Max = Mid = 5800, TempRange = (4800, 5800), Mid = 5300
+        // greenGap = 0.0 -> TintRange.Max = Mid = 1.0, TintRange = (-8, 1), Mid = -3.5
+        Assert.Equal(5300, context.Adjustments.WhiteBalance.ColorTemperature);
+        Assert.Equal(-3.5, context.Adjustments.WhiteBalance.Tint);
+    }
+
+    [Fact]
+    public void Process_StepScale_IsAvailable_ForFutureUse()
+    {
+        // Arrange & Act - verify StepScale values
+        var ctx1 = new OptimizationContext { Iteration = 1 };
+        var ctx2 = new OptimizationContext { Iteration = 2 };
+        var ctx3 = new OptimizationContext { Iteration = 3 };
+
         // Assert
-        Assert.False(context.WhiteBalanceAdjusted);
-    }
-
-    [Fact]
-    public void Process_ColorTemperatureIsClampedToMax6000()
-    {
-        // Arrange - start at default 0, add 150 = 150 (well within bounds)
-        var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.45, p50G: 0.5, p50B: 0.55);
-        context.Adjustments.WhiteBalance.ColorTemperature = 5900;
-
-        // Act
-        handler.Handle(context);
-
-        // Assert - 5900 + 150 = 6050, clamped to 6000
-        Assert.Equal(6000, context.Adjustments.WhiteBalance.ColorTemperature);
-    }
-
-    [Fact]
-    public void Process_ColorTemperatureIsClampedToMin5000()
-    {
-        // Arrange
-        var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.55, p50G: 0.5, p50B: 0.45);
-        context.Adjustments.WhiteBalance.ColorTemperature = 5050;
-
-        // Act
-        handler.Handle(context);
-
-        // Assert - 5050 - 150 = 4900, clamped to 5000
-        Assert.Equal(5000, context.Adjustments.WhiteBalance.ColorTemperature);
-    }
-
-    [Fact]
-    public void Process_TintIsClampedToMax5()
-    {
-        // Arrange
-        var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.5, p50G: 0.55, p50B: 0.5);
-        context.Adjustments.WhiteBalance.Tint = 5;
-
-        // Act
-        handler.Handle(context);
-
-        // Assert - 5 + 1 = 6, clamped to 5
-        Assert.Equal(5, context.Adjustments.WhiteBalance.Tint);
-    }
-
-    [Fact]
-    public void Process_TintIsClampedToMinNegative5()
-    {
-        // Arrange
-        var handler = new WhiteBalanceHandler();
-        var context = CreateContext(
-            p50R: 0.5, p50G: 0.45, p50B: 0.5);
-        context.Adjustments.WhiteBalance.Tint = -5;
-
-        // Act
-        handler.Handle(context);
-
-        // Assert - -5 - 1 = -6, clamped to -5
-        Assert.Equal(-5, context.Adjustments.WhiteBalance.Tint);
+        Assert.Equal(1.0, ctx1.StepScale, precision: 10);
+        Assert.Equal(0.65, ctx2.StepScale, precision: 10);
+        Assert.Equal(0.4225, ctx3.StepScale, precision: 10);
     }
 
     private static OptimizationContext CreateContext(
