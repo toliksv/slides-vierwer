@@ -40,7 +40,7 @@ public class ChannelLevelsHandlerTests
     }
 
     [Fact]
-    public void Process_SetsHdrToneMapping_OnFirstIteration()
+    public void Process_DisablesHdrToneMapping_OnFirstIteration()
     {
         // Arrange
         var handler = new ChannelLevelsHandler();
@@ -50,9 +50,9 @@ public class ChannelLevelsHandlerTests
         // Act
         handler.Handle(context);
 
-        // Assert
-        Assert.Equal(18.0, context.Adjustments.HdrToneMapping.ShadowRecovery);
-        Assert.Equal(25.0, context.Adjustments.HdrToneMapping.HighlightRecovery);
+        // Assert — HDR отключён
+        Assert.Equal(0, context.Adjustments.HdrToneMapping.ShadowRecovery);
+        Assert.Equal(0, context.Adjustments.HdrToneMapping.HighlightRecovery);
     }
 
     [Fact]
@@ -63,21 +63,21 @@ public class ChannelLevelsHandlerTests
         var context = CreateContext(p01R: 0.1, p01G: 0.1, p01B: 0.1, p99R: 0.9, p99G: 0.9, p99B: 0.9);
         context.Iteration = 1;
         // ShadowFactorRange default is (0.0, 0.85), Mid = 0.425
-        // ShadowC = clamp(0.1 * 0.425, 0.0, 0.09) = 0.0425
+        // ShadowC = clamp(0.1 * 0.425, 0.0, 0.04) = 0.04
 
         // Act
         handler.Handle(context);
 
         // Assert
-        Assert.InRange(context.Adjustments.Exposure.ShadowR, 0.04, 0.05);
-        Assert.InRange(context.Adjustments.Exposure.ShadowG, 0.04, 0.05);
-        Assert.InRange(context.Adjustments.Exposure.ShadowB, 0.04, 0.05);
+        Assert.InRange(context.Adjustments.Exposure.ShadowR, 0.039, 0.041);
+        Assert.InRange(context.Adjustments.Exposure.ShadowG, 0.039, 0.041);
+        Assert.InRange(context.Adjustments.Exposure.ShadowB, 0.039, 0.041);
     }
 
     [Fact]
-    public void Process_CalculatesHighlightFromInitialP99_ClampedTo095()
+    public void Process_CalculatesHighlightFromInitialP99_ClampedTo094()
     {
-        // Arrange - P99 < 0.95, should be clamped to 0.95
+        // Arrange - P99 < 0.94, should be clamped to 0.94
         var handler = new ChannelLevelsHandler();
         var context = CreateContext(p01R: 0.1, p01G: 0.1, p01B: 0.1, p99R: 0.9, p99G: 0.9, p99B: 0.9);
         context.Iteration = 1;
@@ -86,15 +86,15 @@ public class ChannelLevelsHandlerTests
         handler.Handle(context);
 
         // Assert
-        Assert.Equal(0.95, context.Adjustments.Exposure.HighlightR);
-        Assert.Equal(0.95, context.Adjustments.Exposure.HighlightG);
-        Assert.Equal(0.95, context.Adjustments.Exposure.HighlightB);
+        Assert.Equal(0.94, context.Adjustments.Exposure.HighlightR);
+        Assert.Equal(0.94, context.Adjustments.Exposure.HighlightG);
+        Assert.Equal(0.94, context.Adjustments.Exposure.HighlightB);
     }
 
     [Fact]
-    public void Process_CalculatesHighlightFromInitialP99_NoClamp_WhenAbove095()
+    public void Process_CalculatesHighlightFromInitialP99_NoClamp_WhenAbove094()
     {
-        // Arrange - P99 > 0.95, should not be clamped
+        // Arrange - P99 > 0.94, should not be clamped
         var handler = new ChannelLevelsHandler();
         var context = CreateContext(p01R: 0.1, p01G: 0.1, p01B: 0.1, p99R: 0.97, p99G: 0.98, p99B: 0.96);
         context.Iteration = 1;
@@ -177,21 +177,21 @@ public class ChannelLevelsHandlerTests
     }
 
     [Fact]
-    public void Process_ShadowIsClampedToMax009()
+    public void Process_ShadowIsClampedToMax004()
     {
-        // Arrange - large P01 * shadowFactor could exceed 0.09
+        // Arrange - large P01 * shadowFactor could exceed 0.04
         var handler = new ChannelLevelsHandler();
         var context = CreateContext(p01R: 0.5, p01G: 0.5, p01B: 0.5, p99R: 0.9, p99G: 0.9, p99B: 0.9);
         context.Iteration = 1;
-        // ShadowC = clamp(0.5 * 0.425, 0.0, 0.09) = 0.09
+        // ShadowC = clamp(0.5 * 0.425, 0.0, 0.04) = 0.04
 
         // Act
         handler.Handle(context);
 
         // Assert
-        Assert.Equal(0.09, context.Adjustments.Exposure.ShadowR);
-        Assert.Equal(0.09, context.Adjustments.Exposure.ShadowG);
-        Assert.Equal(0.09, context.Adjustments.Exposure.ShadowB);
+        Assert.Equal(0.04, context.Adjustments.Exposure.ShadowR);
+        Assert.Equal(0.04, context.Adjustments.Exposure.ShadowG);
+        Assert.Equal(0.04, context.Adjustments.Exposure.ShadowB);
     }
 
     [Fact]
@@ -227,6 +227,31 @@ public class ChannelLevelsHandlerTests
         // Assert
         Assert.NotEmpty(context.Log);
         Assert.True(context.ShadowAdjusted);
+    }
+
+    [Fact]
+    public void Process_BisectionConverges_OverMultipleIterations()
+    {
+        // Arrange
+        var handler = new ChannelLevelsHandler();
+        var context = CreateContext(p01R: 0.1, p01G: 0.1, p01B: 0.1, p99R: 0.9, p99G: 0.9, p99B: 0.9);
+        // No clipping -> range narrows toward upper bound each iteration
+
+        // Act - simulate multiple iterations
+        for (int i = 1; i <= 8; i++)
+        {
+            context.Iteration = i;
+            context.Metrics = new FrameMetrics
+            {
+                P01_R = 0.1, P01_G = 0.1, P01_B = 0.1,
+                P99_R = 0.9, P99_G = 0.9, P99_B = 0.9,
+                ClipLoR = 0, ClipLoG = 0, ClipLoB = 0
+            };
+            handler.Handle(context);
+        }
+
+        // Assert - range should be very narrow (converged)
+        Assert.True(context.ShadowFactorRange.Span < 0.01);
     }
 
     [Fact]

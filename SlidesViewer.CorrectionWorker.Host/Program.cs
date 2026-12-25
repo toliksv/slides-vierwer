@@ -10,7 +10,9 @@ using SlidesViewer.FilmAnalyzer.Generators;
 using SlidesViewer.FilmAnalyzer.Optimization;
 using SlidesViewer.FilmAnalyzer.Optimization.Chains;
 using SlidesViewer.FilmAnalyzer.Services.Adjustments;
+using SlidesViewer.FilmAnalyzer.Services.Metrics;
 using SlidesViewer.FilmAnalyzer.Services.QualityAssessment;
+using SlidesViewer.FilmAnalyzer.Services.Simulation;
 
 var logger = new LoggerConfiguration()
     .MinimumLevel.Information()
@@ -74,6 +76,8 @@ try
     builder.Services.AddSingleton<IOptimizationChainFactory, OptimizationChainFactory>();
     builder.Services.AddSingleton<IIterativeCorrectionOptimizer, IterativeCorrectionOptimizer>();
     builder.Services.AddSingleton<IFilmScannerAnalyzer, FilmScannerAnalyzer>();
+    builder.Services.AddSingleton<IPreviewSimulator, PreviewSimulator>();
+    builder.Services.AddSingleton<IFrameMetricsComputer, FrameMetricsComputer>();
 
     // Correction Worker services
     builder.Services.AddSingleton<IFilmAnalysisService, FilmAnalysisService>();

@@ -15,11 +15,11 @@ public class ChannelLevelsHandler : OptimizationHandlerBase
         var m = context.Metrics;
         var adj = context.Adjustments.Exposure;
 
-        // На 1-й итерации фиксируем HDR-восстановление и исходные P01/P99
+        // На 1-й итерации отключаем HDR-ползунки и фиксируем исходные P01/P99
         if (context.Iteration == 1)
         {
-            context.Adjustments.HdrToneMapping.ShadowRecovery = 18.0;
-            context.Adjustments.HdrToneMapping.HighlightRecovery = 25.0;
+            context.Adjustments.HdrToneMapping.ShadowRecovery = 0;
+            context.Adjustments.HdrToneMapping.HighlightRecovery = 0;
 
             context.InitialP01 = new ChannelInitialValues
             {
@@ -77,9 +77,10 @@ public class ChannelLevelsHandler : OptimizationHandlerBase
         double initialP01 = GetInitialP01(m, channel);
         double initialP99 = GetInitialP99(m, channel);
 
-        // Shadow: clamp(initialP01 * shadowFactor, 0.0, 0.09)
-        double shadowC = Math.Clamp(initialP01 * shadowFactor, 0.0, 0.09);
-        double highlightC = Math.Clamp(initialP99, 0.95, 1.00);
+        // Shadow: clamp(initialP01 * shadowFactor, 0.0, 0.04) — бережный срез до 4%
+        double shadowC = Math.Clamp(initialP01 * shadowFactor, 0.0, 0.04);
+        // Highlight: clamp(InitialP99, 0.94, 1.00) — сохраняем контур гор
+        double highlightC = Math.Clamp(initialP99, 0.94, 1.00);
 
         double oldShadow = GetShadow(adj, channel);
         double oldHighlight = GetHighlight(adj, channel);

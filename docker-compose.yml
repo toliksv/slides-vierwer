@@ -1,0 +1,12 @@
+services:
+  webapi:
+    build: .
+    container_name: SlidesViewer.Host 
+    restart: unless-stopped
+    ports:
+      # Слева порт на вашей машине, справа — порт внутри контейнера
+      - "5041:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      # Явно указываем Kestrel принимать запросы с любого IP на порту 8080
+      - ASPNETCORE_URLS=http://+:8080
